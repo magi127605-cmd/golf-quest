@@ -103,13 +103,15 @@
   }
   function todayKey() { return G.jst().getUTCDay(); }
   function weekNo(prog, at) { const s = new Date((prog.spec.started || prog.created_at.slice(0, 10)) + 'T00:00:00+09:00').getTime(); return Math.floor(((at ? new Date(at).getTime() : Date.now()) - s) / (7 * G.DAY)) + 1; }
-  function isDeload(prog, at) { const e = Number(prog.spec.deload_every) || 4; return weekNo(prog, at) % (e + 1) === 0; }
-  // 今日のメニュー（軽く週は重量-15%・セット半分）
+  // 軽く週は2026-12-03に廃止（本人要望 #19）。疲れの逃がし弁は「2回続けて未達で-10%」が担う。
+  // 廃止前に軽く週で付けた記録（重量-15%・セット半分）だけは、今後も重量判定に数えない（#15 の事故を戻さないため）
+  const DELOAD_END = new Date('2026-12-04T00:00:00+09:00').getTime();
+  function wasDeload(prog, at) { if (new Date(at).getTime() >= DELOAD_END) return false; const e = Number(prog.spec.deload_every) || 4; return weekNo(prog, at) % (e + 1) === 0; }
+  // 今日のメニュー
   function menuFor(prog, day) {
     const rows = (prog.spec.plan || {})[day] || (isBonusDay(prog, day) ? bonusOf(prog).rows : []);
-    const dl = isDeload(prog);
-    return rows.map(r => ({ ex: r.ex, sets: dl ? Math.max(1, Math.ceil(r.sets / 2)) : r.sets, reps: r.reps, rest: r.rest || 150, weight: true, inc: r.inc || (isLower(r.ex) ? 5 : 2.5),
-      w: r.weight != null ? (dl ? Math.max(20, r25(r.weight * 0.85)) : r.weight) : '', note: (dl ? '【軽く週】' : '') + (r.note || ''), tag: r.tag || '', nara: !!r.nara, cap: r.cap || null,
+    return rows.map(r => ({ ex: r.ex, sets: r.sets, reps: r.reps, rest: r.rest || 150, weight: true, inc: r.inc || (isLower(r.ex) ? 5 : 2.5),
+      w: r.weight != null ? r.weight : '', note: r.note || '', tag: r.tag || '', nara: !!r.nara, cap: r.cap || null,
       mode: kindOf(r) === 'speed' ? 'speed' : kindOf(r) === 'cardio' ? 'interval' : 'rpe', cardio: kindOf(r) === 'cardio' }));
   }
   // 1行の見せ方（カード・一覧で共通）
@@ -133,7 +135,7 @@
       return (hits.find(x => x.dk === w.day_key) || hits[0] || {}).r;
     };
     // 軽く週の記録は判定に数えない（2026-10-31 事故：軽く週の木曜 70→60kg×3回 が土曜の軽い日60kg×8回の「未達」と見なされ、-10%が出た）
-    const ss = d.workouts.filter(w => w.kind === 'custom' && w.program_id === prog.id && (!since || w.done_at > since) && !isDeload(prog, w.done_at) && rowFor(w)).slice(-2);
+    const ss = d.workouts.filter(w => w.kind === 'custom' && w.program_id === prog.id && (!since || w.done_at > since) && !wasDeload(prog, w.done_at) && rowFor(w)).slice(-2);
     if (ss.length < 2) return [];
     const res = ss.map(w => {
       const r = rowFor(w), p = (w.sets || []).filter(s => s.ex === r.ex && Number(s.weight) === Number(r.weight));
@@ -153,7 +155,7 @@
     Object.keys(plan).map(Number).forEach(dk => (plan[dk] || []).forEach(r => {
       if (!r.nara || r.weight == null || seen.has(r.ex)) return; seen.add(r.ex);
       const since = (prog.spec.nara_at || {})[r.ex] || '', w = Number(r.weight), inc = naraInc(r.ex), cap = Number(r.cap) || null;
-      const ss = d.workouts.filter(x => x.kind === 'custom' && x.program_id === prog.id && (!since || x.done_at > since) && !isDeload(prog, x.done_at))
+      const ss = d.workouts.filter(x => x.kind === 'custom' && x.program_id === prog.id && (!since || x.done_at > since) && !wasDeload(prog, x.done_at))
         .map(x => (x.sets || []).filter(s => s.ex === r.ex && Number(s.weight) === w)).filter(p => p.length).slice(-2);
       if (!ss.length) return;
       if (ss[ss.length - 1].some(s => (s.rpe || 0) >= 8)) {
@@ -175,7 +177,7 @@
     Object.keys(plan).map(Number).forEach(dk => (plan[dk] || []).forEach(r => {
       if (kindOf(r) !== 'speed' || r.weight == null || seen.has(r.ex)) return; seen.add(r.ex);
       const since = (prog.spec.nara_at || {})[r.ex] || '', w = Number(r.weight), inc = Number(r.inc) || 2.5, cap = Number(r.cap) || null;
-      const ss = d.workouts.filter(x => x.kind === 'custom' && x.program_id === prog.id && (!since || x.done_at > since) && !isDeload(prog, x.done_at))
+      const ss = d.workouts.filter(x => x.kind === 'custom' && x.program_id === prog.id && (!since || x.done_at > since) && !wasDeload(prog, x.done_at))
         .map(x => (x.sets || []).filter(s => s.ex === r.ex && Number(s.weight) === w)).filter(p => p.length).slice(-2);
       if (ss.length < 2) return;
       if (ss.every(p => p.some(s => s.speed != null && s.speed <= 2))) {
@@ -196,7 +198,7 @@
   }
   function mainProgression(d, prog, day) {
     if (prog.spec.type === 'strength' && Object.values(prog.spec.plan || {}).flat().some(r => r.tag)) return linkedProgression(d, prog);
-    const ss = d.workouts.filter(w => w.kind === 'custom' && w.program_id === prog.id && w.day_key === day && !isDeload(prog, w.done_at)).slice(-2);
+    const ss = d.workouts.filter(w => w.kind === 'custom' && w.program_id === prog.id && w.day_key === day && !wasDeload(prog, w.done_at)).slice(-2);
     if (ss.length < 2) return [];
     const out = [];
     ((prog.spec.plan || {})[day] || []).filter(row => kindOf(row) === 'main' && row.weight != null).forEach(row => {
@@ -291,7 +293,7 @@
         <button class="btn primary wide" id="save" ${plan ? '' : 'disabled'}>保存する</button>
         ${prog ? '<button class="btn wide ghost" id="stopP">このメニューをやめる</button>' : ''}
         <p class="muted">休憩は重い日・強い日も2.5分（台を使える20分に準備運動込みで収まる）。土曜は混むので強い日は入れない。</p>
-        <p class="muted">上げ方：筋力（波状）の型は、曜日を問わず2回続けて「全セット達成・きつさ8以下」なら重い日・軽い日・強い日を<b>まとめて</b>+2.5kg（脚は+5kg）。2回続けて未達ならまとめて-10%。休んだ曜日があっても止まらない。自分で決めたメニューは同じ曜日の2回で判定。4週ごとに1週「軽く」（重量-15%・セット半分）。</p>
+        <p class="muted">上げ方：筋力（波状）の型は、曜日を問わず2回続けて「全セット達成・きつさ8以下」なら重い日・軽い日・強い日を<b>まとめて</b>+2.5kg（脚は+5kg）。2回続けて未達ならまとめて-10%。休んだ曜日があっても止まらない。自分で決めたメニューは同じ曜日の2回で判定。</p>
         <p class="muted">慣らし（デッド・スクワット等）：ケガが治って重くし始めた時に筋肉痛でつぶれないための準備。バー（20kg）から始め、2回続けて全セット「きつさ5以下（あと5回できる）」なら+5kg（スクワットは+2.5kg）。上限（最大の5割の目安＝体重から推定）で止まる。きつさ8以上が1回でも出たら1段下げる。慣らしの重さを変えても本命の判定はやり直さない。推定MAXには数えない。</p>
         <p class="muted">ハイプル（速さ）：その日の1番目。記録は重さではなく「速さ1〜5」。2回続けて全レップ4以上なら+2.5kg（上限まで）、2回続けて2以下が出たら1段下げる。yamadaの爆発トレの回数にも数える。ノルウェー式4×4：4分きつく×4本・間3分ゆっくり。開始ボタンで4分の合図、終わると自動で休憩3分。</p>`;
       bind();
@@ -375,7 +377,7 @@
     return `<div class="card">
       <div class="row between"><h3 style="margin:0">${G.esc(prog.name)} <span class="tag">自分メニュー</span></h3><a class="btn small ghost" href="#program">編集</a></div>
       ${gs ? `<div class="muted">推定1RM ${G.n1(gs.cur)}kg → 目標 ${gs.target}kg${gs.weeks ? `（今の上げ幅なら約${gs.weeks}週・${gs.eta.getFullYear()}年${gs.eta.getMonth() + 1}月ごろ）` : ''}</div>${G.meter(Math.max(0, gs.cur - gs.start), Math.max(1, gs.target - gs.start), gs.cur >= gs.target)}${chart(gs.pts, gs.target)}` : ''}
-      <p class="muted">第${weekNo(prog)}週${isDeload(prog) ? '・<b>軽く週</b>（重量-15%・セット半分）' : ''} ／ 今週 ${doneWk}/${days.length}回</p>
+      <p class="muted">第${weekNo(prog)}週 ／ 今週 ${doneWk}/${days.length}回</p>
       ${menu.length ? `${menu.map(x => `<div class="item"><div class="ttl">${G.esc(x.ex)} ${x.cardio ? `${x.reps}分 × ${x.sets}本` : `${x.reps}回 × ${x.sets}セット ${x.w !== '' ? x.w + 'kg' : ''}`} ${x.tag ? '<span class="tag">' + G.esc(x.tag) + '</span>' : ''}${x.mode === 'speed' ? '<span class="tag">速さ</span>' : ''}${x.nara ? '<span class="tag">慣らし</span>' : ''}</div><div class="sub">休憩${Math.round(x.rest / 60 * 10) / 10}分 ${G.esc(x.note)}</div></div>`).join('')}
         ${doneToday ? '<div class="note ok">今日の分は記録済み。</div>' : ''}<button class="btn primary wide big" id="startCustom">今日のメニューを開始</button>`
       : `<p class="muted">今日（${DOW[day]}）は休み。次は${DOW[next]}曜。</p>`}
