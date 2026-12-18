@@ -113,7 +113,7 @@
       const dk = Number(b.dataset.progDay), rows = G.program.menuFor(prog, dk);
       if (G.program.isBonusDay(prog, dk)) { const b2 = G.program.bonusOf(prog); if (G.program.bonusDoneThisWeek(d, prog) >= (b2.max || 1) && !G.confirmBox('おまけは今週もうやっています（週1回まで）。それでも始めますか？')) return; }
       G.workout.start({ kind: 'custom', program_id: prog.id, day_key: dk, title: `${prog.name}・${DOW[dk]}曜${G.program.isBonusDay(prog, dk) ? '（おまけ）' : ''}${G.program.dayTag(rows) ? ' ' + G.program.dayTag(rows) : ''}`,
-        exercises: rows.map(x => ({ ex: x.ex, rest: x.rest, mode: x.mode || 'rpe', nara: x.nara, cap: x.cap, note: x.note, sets: Array.from({ length: x.sets }, () => ({ reps: x.reps, weight: x.w })) })) });
+        exercises: rows.map(x => ({ ex: x.ex, rest: x.rest, mode: x.mode || 'rpe', nara: x.nara, cap: x.cap, note: x.note, ask: G.program.asksRpe(x), sets: Array.from({ length: x.sets }, () => ({ reps: x.reps, weight: x.w })) })) });
     });
     G.view.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { if (!G.confirmBox('この記録を取り消しますか？')) return; try { await G.write('gq_delete_row', { p_table: 'workouts', p_id: b.dataset.del }); G.toast('取り消しました'); G.route(); } catch (e) { G.toast(e.message); } });
   };

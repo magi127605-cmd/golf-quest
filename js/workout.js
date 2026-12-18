@@ -17,6 +17,10 @@
   const SUB = { 'ベンチプレス': 'ダンベルベンチプレス', 'インクラインベンチプレス': 'インクラインダンベルプレス', 'オーバーヘッドプレス': 'ダンベルショルダープレス' };
   const dbW = w => w === '' || w == null ? '' : Math.max(2, Math.round(Number(w) * 0.4 / 2) * 2);
   let tick = null, restTick = null, workTick = null, libOpen = false, libQ = '';
+  // 本命の種目（ベンチ等）は、最後のセットだけ「きつさ」を1タップで聞く（2026-12-18 本人決定）。
+  // 指針（ACSM 2009・NSCA 2-for-2）の肝は「余裕のある成功が2回続いたら上げる」。未入力を余裕ありと数えていたのを直すため
+  const ASK = [[8, 'あと2回以上いけた'], [9, 'あと1回いけた'], [10, 'もう無理']];
+  const needAsk = e => { const last = e.sets[e.sets.length - 1]; return !!e.ask && !!last && last.done && last.rpe == null; };
 
   // 前回の値（同じメニュー・同じ曜日を優先、なければ同じ種目の直近）
   function previous(ex, W) {
@@ -29,7 +33,7 @@
   function start(opts) {
     const W = { v: 2, kind: opts.kind || 'custom', title: opts.title || 'ワークアウト', program_id: opts.program_id || null, day_key: opts.day_key ?? null, course: opts.course || null,
       startedAt: Date.now(), rest: null, exercises: (opts.exercises || []).map(e => ({
-        ex: e.ex, rest: e.rest || 120, mode: e.mode || 'rpe', note: e.note || '', nara: !!e.nara, cap: e.cap || null,
+        ex: e.ex, rest: e.rest || 120, mode: e.mode || 'rpe', note: e.note || '', nara: !!e.nara, cap: e.cap || null, ask: !!e.ask,
         sets: (e.sets && e.sets.length ? e.sets : [{}, {}, {}]).map(s => ({ weight: s.weight ?? '', reps: s.reps ?? '', hr: '', rpe: null, done: false })),
       })) };
     G.S.wip.workout = W; G.save(); render();
@@ -63,6 +67,7 @@
               <td><button class="chk ${s.done ? 'on' : ''}">✓</button></td>
             </tr>`).join('')}
           </table>`}
+          ${needAsk(e) ? `<div class="note ask-rpe"><b>最後のセットのきつさは？</b>（次の重さを決めるのに使う）<div class="row" style="margin-top:6px">${ASK.map(([v, l]) => `<button class="btn small primary" data-ask="${v}">${l}</button>`).join('')}</div></div>` : ''}
           <div class="row"><button class="btn small set-add">＋ セットを追加</button><span class="muted grow">${e.mode === 'interval' ? '1本' : ''}休憩 ${Math.round(e.rest / 60 * 10) / 10}分</span><button class="btn small ghost set-del">最後のセットを削除</button></div>
         </div>`;
       }).join('')}
@@ -106,6 +111,7 @@
       const sb = card.querySelector('.ex-sub'); if (sb) sb.onclick = () => swap(ei);
       const bk = card.querySelector('.ex-back'); if (bk) bk.onclick = () => { const f = e.from; W.exercises[ei] = { ex: f.ex, rest: e.rest, mode: e.mode, note: f.note, sets: f.sets }; G.save(); render(); };
       card.querySelector('.ex-del').onclick = () => { if (G.confirmBox(`${disp(e.ex)} を外しますか？`)) { W.exercises.splice(ei, 1); G.save(); render(); } };
+      card.querySelectorAll('[data-ask]').forEach(b => b.onclick = () => { e.sets[e.sets.length - 1].rpe = Number(b.dataset.ask); G.save(); render(); });
       card.querySelector('.set-add').onclick = () => { const last = e.sets[e.sets.length - 1] || {}; e.sets.push({ weight: last.weight ?? '', reps: last.reps ?? '', rpe: null, done: false }); G.save(); render(); };
       card.querySelector('.set-del').onclick = () => { if (e.sets.length) { e.sets.pop(); G.save(); render(); } };
       card.querySelectorAll('tr[data-si]').forEach(tr => {
@@ -211,6 +217,7 @@
     const sets = [];
     W.exercises.forEach(e => e.sets.filter(s => s.done).forEach(s => { const o = { ex: e.ex, reps: Number(s.reps) || 0, weight: s.weight === '' ? null : Number(s.weight) }; if (e.nara) o.nara = true; if (e.mode === 'interval') { o.cardio = true; if (Number(s.hr)) o.hr = Number(s.hr); } if (s.rpe != null) { if (e.mode === 'speed') o.speed = s.rpe; else o.rpe = s.rpe; } sets.push(o); }));
     if (!sets.length) { G.toast('完了（✓）したセットがありません'); return; }
+    if (W.exercises.some(needAsk)) { G.toast('最後のセットのきつさを選んでください'); const a = G.view.querySelector('.ask-rpe'); if (a) a.scrollIntoView({ block: 'center' }); return; }
     const notes = W.exercises.filter(e => e.note).map(e => `${disp(e.ex)}：${e.note}`).join(' ／ ');
     G.$('#finish').disabled = true;
     try {

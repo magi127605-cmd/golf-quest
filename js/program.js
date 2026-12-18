@@ -101,6 +101,16 @@
     G.write('gq_save_program', { p: { id: prog.id, name: prog.name, spec: prog.spec, active: true } })
       .then(() => G.toast('メニューを直しました：' + msg.filter(Boolean).join('・'))).catch(() => upgraded.delete(prog.id));
   }
+  // 本命の種目の「達成」：全セットで回数クリア＋最後のセットのきつさが入っていて9以下（あと1回はいけた）。
+  // きつさ10（もう無理）や未入力は「上げない」（未達にも数えない＝据え置き）。2026-12-18 本人決定。
+  // それまでは未入力を「余裕あり」と数えていて、ぎりぎりで上げた日でも上がっていた
+  function mainHit(p, r) {
+    if (p.length < r.sets || !p.every(s => s.reps >= r.reps)) return false;
+    const last = p[p.length - 1];
+    return last.rpe != null && last.rpe <= 9;
+  }
+  // 記録画面で最後のセットのきつさを聞く種目（重さが決まっている本命の種目。慣らし・速さ・心肺は別の決まり）
+  const asksRpe = x => x.mode === 'rpe' && !x.nara && !x.cardio && x.w !== '' && x.w != null;
   function todayKey() { return G.jst().getUTCDay(); }
   function weekNo(prog, at) { const s = new Date((prog.spec.started || prog.created_at.slice(0, 10)) + 'T00:00:00+09:00').getTime(); return Math.floor(((at ? new Date(at).getTime() : Date.now()) - s) / (7 * G.DAY)) + 1; }
   // 軽く週は2026-12-03に廃止（本人要望 #19）。疲れの逃がし弁は「2回続けて未達で-10%」が担う。
@@ -139,13 +149,13 @@
     if (ss.length < 2) return [];
     const res = ss.map(w => {
       const r = rowFor(w), p = (w.sets || []).filter(s => s.ex === r.ex && Number(s.weight) === Number(r.weight));
-      return { hit: p.length >= r.sets && p.every(s => s.reps >= r.reps && (s.rpe || 0) <= 8), fail: p.some(s => s.reps < r.reps) };
+      return { hit: mainHit(p, r), fail: p.some(s => s.reps < r.reps) };
     });
     const rows = tagged.slice().sort((a, b) => (a.dk + 6) % 7 - (b.dk + 6) % 7);
     const ex = rows[0].r.ex, inc = rows[0].r.inc || (isLower(ex) ? 5 : 2.5);
     const mk = (f, head) => rows.map((x, i) => ({ ex: x.r.ex, day: x.dk, from: x.r.weight, to: f(Number(x.r.weight)),
       msg: i ? '' : head + rows.map(y => `${DOW[y.dk]}（${y.r.tag}）${y.r.weight}→${f(Number(y.r.weight))}kg`).join('・') }));
-    if (res.every(x => x.hit)) return mk(w => w + inc, `${ex}：2回続けて全セット達成（余裕あり）。${rows.length}日まとめて +${inc}kg：`);
+    if (res.every(x => x.hit)) return mk(w => w + inc, `${ex}：2回続けて全セット達成（余力あり）。${rows.length}日まとめて +${inc}kg：`);
     if (res.every(x => x.fail)) return mk(w => r25(w * 0.9), `${ex}：2回続けて未達。${rows.length}日まとめて -10%：`);
     return [];
   }
@@ -205,9 +215,9 @@
       const per = ss.map(w => (w.sets || []).filter(s => s.ex === row.ex && Number(s.weight) === Number(row.weight)));
       if (per.some(p => p.length === 0)) return;
       const inc = row.inc || (isLower(row.ex) ? 5 : 2.5);
-      const hit = per.every(p => p.length >= row.sets && p.every(s => s.reps >= row.reps && (s.rpe || 0) <= 8));
+      const hit = per.every(p => mainHit(p, row));
       const fail = per.every(p => p.some(s => s.reps < row.reps));
-      if (hit) out.push({ ex: row.ex, day, from: row.weight, to: Number(row.weight) + inc, msg: `${DOW[day]}曜の${row.ex}：2回連続で全セット達成（余裕あり）。次回は +${inc}kg → ${Number(row.weight) + inc}kg` });
+      if (hit) out.push({ ex: row.ex, day, from: row.weight, to: Number(row.weight) + inc, msg: `${DOW[day]}曜の${row.ex}：2回連続で全セット達成（余力あり）。次回は +${inc}kg → ${Number(row.weight) + inc}kg` });
       else if (fail) out.push({ ex: row.ex, day, from: row.weight, to: r25(Number(row.weight) * 0.9), msg: `${DOW[day]}曜の${row.ex}：2回連続で未達。次回は -10% → ${r25(Number(row.weight) * 0.9)}kg（1週だけ）` });
     });
     return out;
@@ -293,7 +303,7 @@
         <button class="btn primary wide" id="save" ${plan ? '' : 'disabled'}>保存する</button>
         ${prog ? '<button class="btn wide ghost" id="stopP">このメニューをやめる</button>' : ''}
         <p class="muted">休憩は重い日・強い日も2.5分（台を使える20分に準備運動込みで収まる）。土曜は混むので強い日は入れない。</p>
-        <p class="muted">上げ方：筋力（波状）の型は、曜日を問わず2回続けて「全セット達成・きつさ8以下」なら重い日・軽い日・強い日を<b>まとめて</b>+2.5kg（脚は+5kg）。2回続けて未達ならまとめて-10%。休んだ曜日があっても止まらない。自分で決めたメニューは同じ曜日の2回で判定。</p>
+        <p class="muted">上げ方：筋力（波状）の型は、曜日を問わず2回続けて「全セット達成・最後のセットがあと1回はいけた」なら重い日・軽い日・強い日を<b>まとめて</b>+2.5kg（脚は+5kg）。最後のセットが「もう無理」だった回は上げずに据え置き。2回続けて未達ならまとめて-10%。休んだ曜日があっても止まらない。自分で決めたメニューは同じ曜日の2回で判定。最後のセットのきつさは記録画面で1タップで聞く（入れないと上がらない）。</p>
         <p class="muted">慣らし（デッド・スクワット等）：ケガが治って重くし始めた時に筋肉痛でつぶれないための準備。バー（20kg）から始め、2回続けて全セット「きつさ5以下（あと5回できる）」なら+5kg（スクワットは+2.5kg）。上限（最大の5割の目安＝体重から推定）で止まる。きつさ8以上が1回でも出たら1段下げる。慣らしの重さを変えても本命の判定はやり直さない。推定MAXには数えない。</p>
         <p class="muted">ハイプル（速さ）：その日の1番目。記録は重さではなく「速さ1〜5」。2回続けて全レップ4以上なら+2.5kg（上限まで）、2回続けて2以下が出たら1段下げる。yamadaの爆発トレの回数にも数える。ノルウェー式4×4：4分きつく×4本・間3分ゆっくり。開始ボタンで4分の合図、終わると自動で休憩3分。</p>`;
       bind();
@@ -396,5 +406,5 @@
       try { await applyProgression(d, prog, progression(d, prog, day)); G.toast('重量を更新しました'); G.route(); } catch (e) { G.toast(e.message); b.disabled = false; }
     });
   }
-  G.program = { bonusOf, isBonusDay, isBonusWorkout, bonusDoneThisWeek, cardioRow, active, progHtml, bindApply, todayKey, menuFor, rowText, dayTag, progression, applyProgression, goalStatus, card, e1rm, DOW };
+  G.program = { asksRpe, bonusOf, isBonusDay, isBonusWorkout, bonusDoneThisWeek, cardioRow, active, progHtml, bindApply, todayKey, menuFor, rowText, dayTag, progression, applyProgression, goalStatus, card, e1rm, DOW };
 })();
