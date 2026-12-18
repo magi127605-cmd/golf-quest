@@ -203,8 +203,33 @@
     }));
     return out;
   }
+  // 波状メニューに足した「ほかの本命種目」（スクワット・デッドの本番など。重い日／強い日のタグが無い行）の上げ下げ。
+  // 2026-12-18 本人決定：スクワット・デッドを慣らしから本番へ。種目ごとに別で数え、ベンチの判定とは混ぜない。
+  // 曜日を問わずその種目の直近2回（今の重さの記録）で判定し、その種目が入っている全曜日をまとめて上げ下げする
+  // （例：金4セット＋月2セット。セット数・回数はその曜日の行で見る）。達成の条件はベンチと同じ（mainHit）
+  const isSubRow = r => kindOf(r) === 'main' && !r.tag && r.weight != null && !!r.ex;
+  // 波状メニュー（タグつきの行がある）の時だけ、タグなしの本命行を「ほかの本命種目」として別に数える
+  const isSubRowIn = (spec, r) => spec.type === 'strength' && Object.values(spec.plan || {}).flat().some(x => x.tag) && isSubRow(r);
+  function subProgression(d, prog) {
+    const plan = prog.spec.plan || {}, out = [], byEx = {};
+    if (prog.spec.type !== 'strength' || !Object.values(plan).flat().some(r => r.tag)) return [];
+    Object.keys(plan).map(Number).forEach(dk => (plan[dk] || []).forEach(r => { if (isSubRow(r)) (byEx[r.ex] = byEx[r.ex] || []).push({ dk, r }); }));
+    Object.keys(byEx).forEach(ex => {
+      const rows = byEx[ex].slice().sort((a, b) => (a.dk + 6) % 7 - (b.dk + 6) % 7), since = (prog.spec.nara_at || {})[ex] || '';
+      const rowOf = w => (rows.find(x => x.dk === w.day_key) || rows[0]).r;
+      const recs = d.workouts.filter(w => w.kind === 'custom' && w.program_id === prog.id && (!since || w.done_at > since) && !wasDeload(prog, w.done_at))
+        .map(w => { const r = rowOf(w); return { r, p: (w.sets || []).filter(s => s.ex === ex && Number(s.weight) === Number(r.weight)) }; }).filter(x => x.p.length).slice(-2);
+      if (recs.length < 2) return;
+      const inc = rows[0].r.inc || (isLower(ex) ? 5 : 2.5);
+      const mk = (f, head) => rows.forEach((x, i) => out.push({ ex, day: x.dk, from: x.r.weight, to: f(Number(x.r.weight)), kind: 'sub',
+        msg: i ? '' : head + rows.map(y => `${DOW[y.dk]} ${y.r.weight}→${f(Number(y.r.weight))}kg`).join('・') }));
+      if (recs.every(x => mainHit(x.p, x.r))) mk(w => w + inc, `${ex}：2回続けて全セット達成（余力あり）。+${inc}kg：`);
+      else if (recs.every(x => x.p.some(s => s.reps < x.r.reps))) mk(w => r25(w * 0.9), `${ex}：2回続けて未達。-10%：`);
+    });
+    return out;
+  }
   function progression(d, prog, day) {
-    return mainProgression(d, prog, day).concat(naraProgression(d, prog), speedProgression(d, prog));
+    return mainProgression(d, prog, day).concat(subProgression(d, prog), naraProgression(d, prog), speedProgression(d, prog));
   }
   function mainProgression(d, prog, day) {
     if (prog.spec.type === 'strength' && Object.values(prog.spec.plan || {}).flat().some(r => r.tag)) return linkedProgression(d, prog);
@@ -227,8 +252,9 @@
     const now = new Date().toISOString();
     const kOf = it => it.kind || (it.nara ? 'nara' : 'main');
     items.forEach(it => {
-      const k = kOf(it), days = k !== 'main' ? Object.keys(spec.plan) : [it.day]; // 慣らし・速さは同じ種目を全曜日まとめて
-      days.forEach(dk => (spec.plan[dk] || []).forEach(r => { if (r.ex === it.ex && kindOf(r) === k && Number(r.weight) === Number(it.from)) r.weight = it.to; }));
+      const k = kOf(it), days = (k === 'main' || k === 'sub') ? [it.day] : Object.keys(spec.plan); // 慣らし・速さは同じ種目を全曜日まとめて
+      const same = r => k === 'sub' ? isSubRow(r) : k === 'main' ? (kindOf(r) === 'main' && !isSubRowIn(spec, r)) : kindOf(r) === k;
+      days.forEach(dk => (spec.plan[dk] || []).forEach(r => { if (r.ex === it.ex && same(r) && Number(r.weight) === Number(it.from)) r.weight = it.to; }));
     });
     // これより前の記録は次の判定に数えない。慣らし・速さの重さを変えても本命（ベンチ等）の判定はやり直さない
     if (items.some(it => kOf(it) === 'main')) spec.weights_at = now;
@@ -303,7 +329,7 @@
         <button class="btn primary wide" id="save" ${plan ? '' : 'disabled'}>保存する</button>
         ${prog ? '<button class="btn wide ghost" id="stopP">このメニューをやめる</button>' : ''}
         <p class="muted">休憩は重い日・強い日も2.5分（台を使える20分に準備運動込みで収まる）。土曜は混むので強い日は入れない。</p>
-        <p class="muted">上げ方：筋力（波状）の型は、曜日を問わず2回続けて「全セット達成・最後のセットがあと1回はいけた」なら重い日・軽い日・強い日を<b>まとめて</b>+2.5kg（脚は+5kg）。最後のセットが「もう無理」だった回は上げずに据え置き。2回続けて未達ならまとめて-10%。休んだ曜日があっても止まらない。自分で決めたメニューは同じ曜日の2回で判定。最後のセットのきつさは記録画面で1タップで聞く（入れないと上がらない）。</p>
+        <p class="muted">上げ方：筋力（波状）の型は、曜日を問わず2回続けて「全セット達成・最後のセットがあと1回はいけた」なら重い日・軽い日・強い日を<b>まとめて</b>+2.5kg（脚は+5kg）。最後のセットが「もう無理」だった回は上げずに据え置き。2回続けて未達ならまとめて-10%。休んだ曜日があっても止まらない。自分で決めたメニューは同じ曜日の2回で判定。最後のセットのきつさは記録画面で1タップで聞く（入れないと上がらない）。波状のメニューに足したほかの種目（スクワット・デッドの本番など）は、種目ごとに別で数える：その種目の直近2回が同じ条件を満たしたら、入っている曜日をまとめて+5kg（上半身は+2.5kg）。</p>
         <p class="muted">慣らし（デッド・スクワット等）：ケガが治って重くし始めた時に筋肉痛でつぶれないための準備。バー（20kg）から始め、2回続けて全セット「きつさ5以下（あと5回できる）」なら+5kg（スクワットは+2.5kg）。上限（最大の5割の目安＝体重から推定）で止まる。きつさ8以上が1回でも出たら1段下げる。慣らしの重さを変えても本命の判定はやり直さない。推定MAXには数えない。</p>
         <p class="muted">ハイプル（速さ）：その日の1番目。記録は重さではなく「速さ1〜5」。2回続けて全レップ4以上なら+2.5kg（上限まで）、2回続けて2以下が出たら1段下げる。yamadaの爆発トレの回数にも数える。ノルウェー式4×4：4分きつく×4本・間3分ゆっくり。開始ボタンで4分の合図、終わると自動で休憩3分。</p>`;
       bind();
